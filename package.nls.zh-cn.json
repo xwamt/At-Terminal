@@ -19,6 +19,8 @@
   "atTerminal.command.forgetHostKey.title": "SSH: 忘记主机密钥",
   "atTerminal.command.importSshConfig.title": "SSH: 从 SSH Config 导入",
   "atTerminal.command.forwardLocalPort.title": "SSH: 转发本地端口",
+  "atTerminal.command.openBrowserViaProxy.title": "SSH: 通过代理打开网页",
+  "atTerminal.command.manageWebProxies.title": "管理 SSH 网页代理",
   "atTerminal.command.sftp.refresh.title": "SFTP: 刷新",
   "atTerminal.command.sftp.upload.title": "SFTP: 上传文件",
   "atTerminal.command.sftp.download.title": "SFTP: 下载文件",
@@ -45,5 +47,6 @@
   "atTerminal.config.keepAliveInterval.description": "SSH keep-alive 间隔（秒）。设为 0 表示关闭。",
   "atTerminal.config.zebraStripes.description": "在 SSH 终端中渲染斑马纹交替行背景。默认关闭。",
   "atTerminal.config.sessionLogDirectory.description": "SSH 会话输出日志的保存目录。留空表示不记录会话日志。",
+  "atTerminal.config.proxyBrowserPath.description": "可选：通过 SSH 代理打开网页时使用的 Chromium 内核浏览器（Chrome、Edge、Brave 或 Chromium）可执行文件路径。",
   "atTerminal.command.managePortForwards.title": "管理端口转发"
 }

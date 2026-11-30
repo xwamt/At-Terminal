@@ -113,6 +113,17 @@
         "category": "AT Terminal"
       },
       {
+        "command": "sshManager.openBrowserViaProxy",
+        "title": "%atTerminal.command.openBrowserViaProxy.title%",
+        "icon": "$(globe)",
+        "category": "AT Terminal"
+      },
+      {
+        "command": "sshManager.manageWebProxies",
+        "title": "%atTerminal.command.manageWebProxies.title%",
+        "category": "AT Terminal"
+      },
+      {
         "command": "sshManager.sftp.refresh",
         "title": "%atTerminal.command.sftp.refresh.title%",
         "icon": "$(refresh)",
@@ -288,6 +299,11 @@
           "group": "management@6"
         },
         {
+          "command": "sshManager.openBrowserViaProxy",
+          "when": "view == sshManager.servers && viewItem == server",
+          "group": "management@7"
+        },
+        {
           "command": "sshManager.sftp.refresh",
           "when": "view == sshManager.sftpFiles && viewItem == sftpDirectory",
           "group": "navigation@1"
@@ -420,6 +436,11 @@
           "type": "string",
           "default": "",
           "description": "%atTerminal.config.sessionLogDirectory.description%"
+        },
+        "sshManager.proxyBrowserPath": {
+          "type": "string",
+          "default": "",
+          "description": "%atTerminal.config.proxyBrowserPath.description%"
         }
       }
     },

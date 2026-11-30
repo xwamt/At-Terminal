@@ -19,6 +19,8 @@
   "atTerminal.command.forgetHostKey.title": "SSH: Forget Host Key",
   "atTerminal.command.importSshConfig.title": "SSH: Import from SSH Config",
   "atTerminal.command.forwardLocalPort.title": "SSH: Forward Local Port",
+  "atTerminal.command.openBrowserViaProxy.title": "SSH: Open Webpage via Proxy",
+  "atTerminal.command.manageWebProxies.title": "Manage SSH Web Proxies",
   "atTerminal.command.sftp.refresh.title": "SFTP: Refresh",
   "atTerminal.command.sftp.upload.title": "SFTP: Upload",
   "atTerminal.command.sftp.download.title": "SFTP: Download",
@@ -45,5 +47,6 @@
   "atTerminal.config.keepAliveInterval.description": "SSH keep-alive interval in seconds. Set 0 to disable.",
   "atTerminal.config.zebraStripes.description": "Render alternating row backgrounds (zebra stripes) in the SSH terminal. Off by default.",
   "atTerminal.config.sessionLogDirectory.description": "Directory where SSH session output logs are written. Leave empty to disable session logging.",
+  "atTerminal.config.proxyBrowserPath.description": "Optional path to a Chromium-based browser executable (Chrome, Edge, Brave, or Chromium) used when opening webpages via SSH proxy.",
   "atTerminal.command.managePortForwards.title": "Manage Port Forwards"
 }
