@@ -1,12 +1,14 @@
 import type * as vscode from 'vscode';
 import type { ConfigManager } from '../config/ConfigManager';
 import type { SftpAgentService } from '../agent/SftpAgentService';
+import type { BrowserLauncher } from '../browser/BrowserLauncher';
 import type { SftpEditSessionManager } from '../sftp/SftpEditSessionManager';
 import type { SftpManager } from '../sftp/SftpManager';
 import type { SftpPreviewDocumentStore } from '../sftp/SftpPreview';
 import type { HostKeyStore } from '../ssh/HostKeyStore';
 import type { HostKeyVerifier } from '../ssh/SshConnectionConfig';
 import type { PortForwardManager } from '../ssh/PortForwardManager';
+import type { ProxySessionManager } from '../ssh/ProxySessionManager';
 import type { TerminalContextRegistry } from '../terminal/TerminalContext';
 import type { ServerTreeProvider } from '../tree/ServerTreeProvider';
 import type { SftpTreeProvider } from '../tree/SftpTreeProvider';
@@ -27,6 +29,8 @@ export interface CommandContext {
   sftpEditManager: SftpEditSessionManager;
   sftpPreviewStore: SftpPreviewDocumentStore;
   portForwardManager: PortForwardManager;
+  proxySessionManager: ProxySessionManager;
+  browserLauncher: BrowserLauncher;
   getSftpAgentService(): SftpAgentService | undefined;
   getRemoteCommandExecutor(): { disposeServer(serverId: string): void };
 }

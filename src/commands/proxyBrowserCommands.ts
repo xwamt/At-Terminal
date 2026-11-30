@@ -1,0 +1,136 @@
+import * as vscode from 'vscode';
+import { isLocalDesktopEnvironment, normalizeProxyTargetUrl } from '../browser/BrowserLauncher';
+import { pickServer } from '../extension/serverHelpers';
+import { t } from '../i18n/t';
+import type { ActiveProxySession } from '../ssh/ProxySessionManager';
+import type { ServerTreeItem } from '../tree/TreeItems';
+import { formatError } from '../utils/errors';
+import { showTimedNotification } from '../utils/notifications';
+import type { CommandContext } from './commandContext';
+
+export function refreshProxyStatusBar(
+  statusBar: vscode.StatusBarItem,
+  active: ActiveProxySession[]
+): void {
+  if (active.length === 0) {
+    statusBar.hide();
+    return;
+  }
+  statusBar.text = t('$(globe) AT Proxy: {count}', { count: active.length });
+  statusBar.tooltip = active
+    .map((session) => `socks5://127.0.0.1:${session.localPort} (${session.serverLabel})`)
+    .join('\n');
+  statusBar.command = 'sshManager.manageWebProxies';
+  statusBar.show();
+}
+
+export function registerProxyBrowserCommands(ctx: CommandContext): vscode.Disposable[] {
+  const { configManager, proxySessionManager, browserLauncher } = ctx;
+
+  return [
+    vscode.commands.registerCommand('sshManager.openBrowserViaProxy', async (item?: ServerTreeItem) => {
+      if (
+        !isLocalDesktopEnvironment({
+          remoteName: vscode.env.remoteName,
+          isWebUi: vscode.env.uiKind === vscode.UIKind.Web
+        })
+      ) {
+        void vscode.window.showErrorMessage(
+          t('Opening a proxied browser window is only supported in a local desktop VS Code window.')
+        );
+        return;
+      }
+
+      const server = item?.server ?? (await pickServer(configManager));
+      if (!server) {
+        return;
+      }
+
+      const rawUrl = await vscode.window.showInputBox({
+        prompt: t('Enter the webpage URL to open via {label}', { label: server.label }),
+        placeHolder: 'https://internal.example.com',
+        validateInput: (value) => {
+          try {
+            normalizeProxyTargetUrl(value);
+            return undefined;
+          } catch (error) {
+            return formatError(error);
+          }
+        }
+      });
+      if (!rawUrl) {
+        return;
+      }
+
+      const url = normalizeProxyTargetUrl(rawUrl);
+      const configuredPath = vscode.workspace
+        .getConfiguration('sshManager')
+        .get<string>('proxyBrowserPath', '')
+        .trim();
+
+      try {
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: t('Starting SSH web proxy via {label}...', { label: server.label }),
+            cancellable: false
+          },
+          async () => {
+            const session = await proxySessionManager.getOrCreate(server);
+            await browserLauncher.launch({
+              url,
+              proxyPort: session.localPort,
+              configuredPath: configuredPath || undefined
+            });
+            showTimedNotification(
+              t('Opened {url} via {label} (socks5://127.0.0.1:{localPort}).', {
+                url,
+                label: server.label,
+                localPort: session.localPort
+              })
+            );
+          }
+        );
+      } catch (error) {
+        void vscode.window.showErrorMessage(formatError(error));
+      }
+    }),
+
+    vscode.commands.registerCommand('sshManager.manageWebProxies', async () => {
+      const active = proxySessionManager.list();
+      if (active.length === 0) {
+        void vscode.window.showInformationMessage(t('No active SSH web proxies.'));
+        return;
+      }
+
+      const picked = await vscode.window.showQuickPick(
+        active.map((session) => ({
+          label: `socks5://127.0.0.1:${session.localPort}`,
+          description: session.serverLabel,
+          detail: t('Started {time}', { time: new Date(session.startedAt).toLocaleString() }),
+          session
+        })),
+        { placeHolder: t('Manage active SSH web proxies') }
+      );
+      if (!picked) {
+        return;
+      }
+
+      const copyAction = t('Copy Proxy Address');
+      const stopAction = t('Stop Proxy');
+      const action = await vscode.window.showQuickPick([copyAction, stopAction], {
+        placeHolder: `socks5://127.0.0.1:${picked.session.localPort} (${picked.session.serverLabel})`
+      });
+      if (action === copyAction) {
+        await vscode.env.clipboard.writeText(`socks5://127.0.0.1:${picked.session.localPort}`);
+        return;
+      }
+      if (action === stopAction) {
+        await proxySessionManager.stop(picked.session.id);
+        void vscode.window.showInformationMessage(
+          t('Stopped SSH web proxy 127.0.0.1:{localPort}.', { localPort: picked.session.localPort })
+        );
+      }
+    })
+  ];
+}
