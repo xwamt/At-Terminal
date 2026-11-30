@@ -116,6 +116,9 @@ export class DynamicSocksProxy {
     const openTunnel = (dstHost: string, dstPort: number, trailing: Buffer, protocol: 'socks5' | 'http'): void => {
       state = 'tunneling';
       cleanupHandshake();
+      // Stop reading while ssh2 opens the channel so a pipelined client cannot lose
+      // bytes that arrive between the handshake and the pipe being attached.
+      socket.pause();
       this.client.forwardOut(
         socket.localAddress ?? '127.0.0.1',
         socket.remotePort ?? 0,
