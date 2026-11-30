@@ -42,10 +42,15 @@ export interface ProxySessionManagerOptions {
 export class ProxySessionManager {
   private readonly sessions = new Map<string, ManagedProxy>();
   private readonly pending = new Map<string, Promise<ActiveProxySession>>();
+  private readonly serverGenerations = new Map<string, number>();
+  private disposed = false;
 
   constructor(private readonly options: ProxySessionManagerOptions) {}
 
   async getOrCreate(server: ServerConfig): Promise<ActiveProxySession> {
+    if (this.disposed) {
+      throw new Error('ProxySessionManager has been disposed.');
+    }
     const existing = this.findByServerId(server.id);
     if (existing) {
       return snapshot(existing);
@@ -55,7 +60,8 @@ export class ProxySessionManager {
       return inflight;
     }
 
-    const creating = this.createSession(server).finally(() => {
+    const generation = this.serverGenerations.get(server.id) ?? 0;
+    const creating = this.createSession(server, generation).finally(() => {
       if (this.pending.get(server.id) === creating) {
         this.pending.delete(server.id);
       }
@@ -94,6 +100,8 @@ export class ProxySessionManager {
   }
 
   async stopServer(serverId: string): Promise<void> {
+    this.serverGenerations.set(serverId, (this.serverGenerations.get(serverId) ?? 0) + 1);
+    this.pending.delete(serverId);
     for (const entry of [...this.sessions.values()]) {
       if (entry.serverId === serverId) {
         await this.stop(entry.id);
@@ -102,9 +110,15 @@ export class ProxySessionManager {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
+    this.pending.clear();
     for (const entry of [...this.sessions.values()]) {
       await this.stop(entry.id);
     }
+  }
+
+  private isCancelled(serverId: string, generation: number): boolean {
+    return this.disposed || (this.serverGenerations.get(serverId) ?? 0) !== generation;
   }
 
   private findByServerId(serverId: string): ManagedProxy | undefined {
@@ -116,8 +130,14 @@ export class ProxySessionManager {
     return undefined;
   }
 
-  private async createSession(server: ServerConfig): Promise<ActiveProxySession> {
+  private async createSession(server: ServerConfig, generation: number): Promise<ActiveProxySession> {
     const connection = await this.options.createConnection(server);
+    if (this.isCancelled(server.id, generation)) {
+      connection.client.end();
+      connection.handle.dispose();
+      throw new Error('Proxy session start was cancelled.');
+    }
+
     const proxy = (this.options.createProxy ?? ((client) => new DynamicSocksProxy(client)))(connection.client);
     let localPort: number;
     try {
@@ -126,6 +146,16 @@ export class ProxySessionManager {
       connection.client.end();
       connection.handle.dispose();
       throw error;
+    }
+
+    if (this.isCancelled(server.id, generation)) {
+      try {
+        await proxy.stop();
+      } finally {
+        connection.client.end();
+        connection.handle.dispose();
+      }
+      throw new Error('Proxy session start was cancelled.');
     }
 
     const id = randomUUID();

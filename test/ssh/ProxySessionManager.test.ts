@@ -109,4 +109,55 @@ describe('ProxySessionManager', () => {
     expect(manager.get(s1.id)).toBeUndefined();
     await manager.dispose();
   });
+
+  it('cancels and cleans up an in-flight connection when stopServer() or dispose() runs mid-connect', async () => {
+    let resolveFirst!: (conn: { client: never; handle: { config: {}; dispose: ReturnType<typeof vi.fn> } }) => void;
+    const firstClient = new FakeClient();
+    const firstDispose = vi.fn();
+    const secondClient = new FakeClient();
+    const secondDispose = vi.fn();
+    let calls = 0;
+
+    const createConnection = vi.fn(
+      () =>
+        new Promise<{ client: never; handle: { config: {}; dispose: ReturnType<typeof vi.fn> } }>((resolve) => {
+          calls += 1;
+          if (calls === 1) {
+            resolveFirst = resolve;
+          } else {
+            resolve({
+              client: secondClient as never,
+              handle: { config: {}, dispose: secondDispose }
+            });
+          }
+        })
+    );
+    const startProxy = vi.fn(async () => 41001);
+    const stopProxy = vi.fn(async () => undefined);
+
+    const manager = new ProxySessionManager({
+      createConnection,
+      createProxy: () => ({ start: startProxy, stop: stopProxy })
+    });
+
+    const inflight = manager.getOrCreate(server('s1'));
+    await manager.stopServer('s1');
+
+    // A new startup for the same server right after stopServer() must not wait on the cancelled attempt.
+    const fresh = await manager.getOrCreate(server('s1'));
+    expect(fresh.localPort).toBe(41001);
+    expect(manager.list('s1')).toHaveLength(1);
+
+    resolveFirst({
+      client: firstClient as never,
+      handle: { config: {}, dispose: firstDispose }
+    });
+    await expect(inflight).rejects.toThrow(/cancelled/i);
+    expect(firstClient.end).toHaveBeenCalledTimes(1);
+    expect(firstDispose).toHaveBeenCalledTimes(1);
+    expect(manager.list('s1')).toHaveLength(1);
+
+    await manager.dispose();
+    await expect(manager.getOrCreate(server('s1'))).rejects.toThrow(/disposed/i);
+  });
 });

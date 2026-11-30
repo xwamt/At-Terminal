@@ -167,14 +167,19 @@ export class BrowserLauncher {
 
   constructor(private readonly deps: BrowserLauncherDeps = {}) {}
 
+  async resolveExecutable(configuredPath?: string): Promise<string> {
+    const resolveExe = this.deps.resolveExecutable ?? ((path) => resolveBrowserExecutable({ configuredPath: path }));
+    return resolveExe(configuredPath);
+  }
+
   async launch(options: {
     url: string;
     proxyPort: number;
     configuredPath?: string;
+    executablePath?: string;
     onExit?: () => void;
   }): Promise<LaunchedProxyBrowser> {
-    const resolveExe = this.deps.resolveExecutable ?? ((path) => resolveBrowserExecutable({ configuredPath: path }));
-    const executablePath = await resolveExe(options.configuredPath);
+    const executablePath = options.executablePath ?? (await this.resolveExecutable(options.configuredPath));
     const makeTempDir = this.deps.makeTempDir ?? (() => mkdtemp(join(tmpdir(), 'at-terminal-proxy-browser-')));
     const removeDir = this.deps.removeDir ?? ((dir) => rm(dir, { recursive: true, force: true }));
     const spawnProcess =

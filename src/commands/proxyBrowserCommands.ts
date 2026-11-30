@@ -69,6 +69,10 @@ export function registerProxyBrowserCommands(ctx: CommandContext): vscode.Dispos
         .trim();
 
       try {
+        // Resolve the local browser binary before opening an SSH connection so missing
+        // browser installs fail immediately without triggering SSH auth / 2FA prompts.
+        const executablePath = await browserLauncher.resolveExecutable(configuredPath || undefined);
+
         await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
@@ -76,12 +80,21 @@ export function registerProxyBrowserCommands(ctx: CommandContext): vscode.Dispos
             cancellable: false
           },
           async () => {
+            const hadExistingSession = proxySessionManager.list(server.id).length > 0;
             const session = await proxySessionManager.getOrCreate(server);
-            await browserLauncher.launch({
-              url,
-              proxyPort: session.localPort,
-              configuredPath: configuredPath || undefined
-            });
+            try {
+              await browserLauncher.launch({
+                url,
+                proxyPort: session.localPort,
+                configuredPath: configuredPath || undefined,
+                executablePath
+              });
+            } catch (error) {
+              if (!hadExistingSession) {
+                await proxySessionManager.stop(session.id).catch(() => undefined);
+              }
+              throw error;
+            }
             showTimedNotification(
               t('Opened {url} via {label} (socks5://127.0.0.1:{localPort}).', {
                 url,

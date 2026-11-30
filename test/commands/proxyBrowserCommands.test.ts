@@ -58,6 +58,7 @@ describe('proxyBrowserCommands', () => {
       localPort: 45123,
       startedAt: 1000
     }));
+    const resolveExecutable = vi.fn(async () => '/usr/bin/chrome');
     const launch = vi.fn(async () => ({
       executablePath: '/usr/bin/chrome',
       profileDir: '/tmp/profile',
@@ -68,7 +69,7 @@ describe('proxyBrowserCommands', () => {
     const ctx = {
       configManager: { listServers: async () => [makeServer()] },
       proxySessionManager: { getOrCreate, list: () => [], stop: vi.fn() },
-      browserLauncher: { launch }
+      browserLauncher: { resolveExecutable, launch }
     } as unknown as CommandContext;
 
     registerProxyBrowserCommands(ctx);
@@ -80,14 +81,151 @@ describe('proxyBrowserCommands', () => {
     expect(openCmd).toBeDefined();
     await openCmd!({ server: makeServer() });
 
+    expect(resolveExecutable).toHaveBeenCalledTimes(1);
     expect(getOrCreate).toHaveBeenCalledTimes(1);
     expect(launch).toHaveBeenCalledWith(
       expect.objectContaining({
         url: 'http://grafana.internal:3000/',
-        proxyPort: 45123
+        proxyPort: 45123,
+        executablePath: '/usr/bin/chrome'
       })
     );
     registerSpy.mockRestore();
+  });
+
+  it('fails before opening an SSH connection when no local browser executable is found', async () => {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const registerSpy = vi
+      .spyOn(vscode.commands, 'registerCommand')
+      .mockImplementation((command: string, cb: (...args: unknown[]) => unknown) => {
+        handlers.set(command, cb);
+        return { dispose: () => undefined };
+      });
+    const errorSpy = vi.spyOn(vscode.window, 'showErrorMessage');
+
+    const getOrCreate = vi.fn();
+    const resolveExecutable = vi.fn(async () => {
+      throw new Error('No Chromium-based browser was found.');
+    });
+
+    const ctx = {
+      configManager: { listServers: async () => [makeServer()] },
+      proxySessionManager: { getOrCreate, list: () => [], stop: vi.fn() },
+      browserLauncher: { resolveExecutable, launch: vi.fn() }
+    } as unknown as CommandContext;
+
+    registerProxyBrowserCommands(ctx);
+    (
+      vscode.window as unknown as { __setInputBoxResults(values: Array<string | undefined>): void }
+    ).__setInputBoxResults(['https://grafana.internal/']);
+
+    await handlers.get('sshManager.openBrowserViaProxy')!({ server: makeServer() });
+
+    expect(getOrCreate).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith('No Chromium-based browser was found.');
+    registerSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('rolls back a newly created proxy session if browser launch fails', async () => {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const registerSpy = vi
+      .spyOn(vscode.commands, 'registerCommand')
+      .mockImplementation((command: string, cb: (...args: unknown[]) => unknown) => {
+        handlers.set(command, cb);
+        return { dispose: () => undefined };
+      });
+    const errorSpy = vi.spyOn(vscode.window, 'showErrorMessage');
+
+    const stop = vi.fn(async () => true);
+    const getOrCreate = vi.fn(async (srv: ServerConfig) => ({
+      id: 'proxy-new',
+      serverId: srv.id,
+      serverLabel: srv.label,
+      localPort: 45124,
+      startedAt: 1000
+    }));
+
+    const ctx = {
+      configManager: { listServers: async () => [makeServer()] },
+      proxySessionManager: { getOrCreate, list: () => [], stop },
+      browserLauncher: {
+        resolveExecutable: vi.fn(async () => '/usr/bin/chrome'),
+        launch: vi.fn(async () => {
+          throw new Error('spawn failed');
+        })
+      }
+    } as unknown as CommandContext;
+
+    registerProxyBrowserCommands(ctx);
+    (
+      vscode.window as unknown as { __setInputBoxResults(values: Array<string | undefined>): void }
+    ).__setInputBoxResults(['https://grafana.internal/']);
+
+    await handlers.get('sshManager.openBrowserViaProxy')!({ server: makeServer() });
+
+    expect(stop).toHaveBeenCalledWith('proxy-new');
+    expect(errorSpy).toHaveBeenCalledWith('spawn failed');
+    registerSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('manages active web proxies: empty state, copy address, and stop proxy', async () => {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const registerSpy = vi
+      .spyOn(vscode.commands, 'registerCommand')
+      .mockImplementation((command: string, cb: (...args: unknown[]) => unknown) => {
+        handlers.set(command, cb);
+        return { dispose: () => undefined };
+      });
+    const infoSpy = vi.spyOn(vscode.window, 'showInformationMessage');
+    const clipboardSpy = vi.spyOn(vscode.env.clipboard, 'writeText');
+
+    const activeSession = {
+      id: 'proxy-1',
+      serverId: 'srv-1',
+      serverLabel: 'Bastion',
+      localPort: 45123,
+      startedAt: 1000
+    };
+    const list = vi.fn(() => [] as typeof activeSession[]);
+    const stop = vi.fn(async () => true);
+
+    const ctx = {
+      configManager: { listServers: async () => [makeServer()] },
+      proxySessionManager: { getOrCreate: vi.fn(), list, stop },
+      browserLauncher: { resolveExecutable: vi.fn(), launch: vi.fn() }
+    } as unknown as CommandContext;
+
+    registerProxyBrowserCommands(ctx);
+    const manageCmd = handlers.get('sshManager.manageWebProxies')!;
+
+    // 1. No active proxies
+    await manageCmd();
+    expect(infoSpy).toHaveBeenCalledWith('No active SSH web proxies.');
+
+    // 2. Copy proxy address
+    list.mockReturnValue([activeSession]);
+    (vscode.window as unknown as { __setQuickPickResults(values: unknown[]): void }).__setQuickPickResults([
+      { label: 'socks5://127.0.0.1:45123', session: activeSession },
+      'Copy Proxy Address'
+    ]);
+    await manageCmd();
+    expect(clipboardSpy).toHaveBeenCalledWith('socks5://127.0.0.1:45123');
+    expect(stop).not.toHaveBeenCalled();
+
+    // 3. Stop proxy
+    (vscode.window as unknown as { __setQuickPickResults(values: unknown[]): void }).__setQuickPickResults([
+      { label: 'socks5://127.0.0.1:45123', session: activeSession },
+      'Stop Proxy'
+    ]);
+    await manageCmd();
+    expect(stop).toHaveBeenCalledWith('proxy-1');
+    expect(infoSpy).toHaveBeenCalledWith('Stopped SSH web proxy 127.0.0.1:45123.');
+
+    registerSpy.mockRestore();
+    infoSpy.mockRestore();
+    clipboardSpy.mockRestore();
   });
 
   it('blocks launching in Remote-SSH or Web UI environments', async () => {
