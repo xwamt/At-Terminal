@@ -29,7 +29,9 @@ export function normalizeProxyTargetUrl(raw: string): string {
     throw new Error('Target URL is required.');
   }
   let candidate = trimmed;
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+  // `host:port` is not a URL scheme. Only treat a `scheme:` prefix as explicit when
+  // it is not immediately followed by a port number (`grafana.internal:3000`).
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d)/.test(candidate)) {
     const hasExplicitNonTlsPort = /:\d+(?:\/|$)/.test(candidate) && !/:443(?:\/|$)/.test(candidate);
     candidate = `${hasExplicitNonTlsPort ? 'http' : 'https'}://${candidate}`;
   }
