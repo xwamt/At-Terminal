@@ -5,6 +5,7 @@ import { ProxySessionManager } from '../../src/ssh/ProxySessionManager';
 
 class FakeClient extends EventEmitter {
   end = vi.fn();
+  forwardOut = vi.fn();
 }
 
 function server(id = 'server-1'): ServerConfig {
@@ -159,5 +160,134 @@ describe('ProxySessionManager', () => {
 
     await manager.dispose();
     await expect(manager.getOrCreate(server('s1'))).rejects.toThrow(/disposed/i);
+  });
+
+  it('starts with 1 connection, scales out on concurrency, scales back in when idle, and reaps idle sessions', async () => {
+    const clients: FakeClient[] = [];
+    const disposes: Array<ReturnType<typeof vi.fn>> = [];
+    const backgrounds: Array<boolean | undefined> = [];
+    const openChannels: EventEmitter[] = [];
+    const notify = vi.fn();
+    let forwardClient:
+      | {
+          forwardOut: (
+            si: string,
+            sp: number,
+            di: string,
+            dp: number,
+            cb: (err: undefined, ch: EventEmitter) => void
+          ) => void;
+        }
+      | undefined;
+
+    const manager = new ProxySessionManager({
+      poolSize: 3,
+      scaleUpThreshold: 2,
+      extraIdleTimeoutMs: 120,
+      idleSessionTimeoutMs: 260,
+      idleCheckIntervalMs: 20,
+      notify,
+      createConnection: async (_srv, ctx) => {
+        backgrounds.push(ctx?.background);
+        const client = new FakeClient();
+        client.forwardOut.mockImplementation(
+          (_si: string, _sp: number, _di: string, _dp: number, cb: (err: undefined, ch: EventEmitter) => void) => {
+            const ch = new EventEmitter();
+            openChannels.push(ch);
+            cb(undefined, ch);
+          }
+        );
+        const dispose = vi.fn();
+        clients.push(client);
+        disposes.push(dispose);
+        return { client: client as never, handle: { config: {}, dispose } };
+      },
+      createProxy: (client) => {
+        forwardClient = client as never;
+        return { start: async () => 42000, stop: async () => undefined };
+      }
+    });
+
+    const session = await manager.getOrCreate(server('s1'));
+    expect(session.localPort).toBe(42000);
+    // Initially opens only 1 low-profile connection.
+    expect(clients).toHaveLength(1);
+    expect(manager.poolSizeFor(session.id)).toBe(1);
+
+    // Trigger >= 4 concurrent streams to scale out to poolSize=3 (1 + floor(4/2) = 3).
+    const cb = vi.fn();
+    forwardClient!.forwardOut('127.0.0.1', 1, 'a.internal', 80, cb);
+    forwardClient!.forwardOut('127.0.0.1', 2, 'b.internal', 80, cb);
+    forwardClient!.forwardOut('127.0.0.1', 3, 'c.internal', 80, cb);
+    forwardClient!.forwardOut('127.0.0.1', 4, 'd.internal', 80, cb);
+
+    await vi.waitFor(() => expect(manager.poolSizeFor(session.id)).toBe(3), { interval: 5 });
+    expect(backgrounds).toEqual([undefined, true, true]);
+
+    // Subsequent streams balance onto the newly warmed connections.
+    forwardClient!.forwardOut('127.0.0.1', 5, 'e.internal', 80, cb);
+    forwardClient!.forwardOut('127.0.0.1', 6, 'f.internal', 80, cb);
+    expect(clients[1].forwardOut).toHaveBeenCalledTimes(1);
+    expect(clients[2].forwardOut).toHaveBeenCalledTimes(1);
+
+    // Close all active channels -> extra idle connections scale back down to 1.
+    for (const ch of openChannels) {
+      ch.emit('close');
+    }
+    await vi.waitFor(() => expect(manager.poolSizeFor(session.id)).toBe(1));
+    expect(clients[1].end).toHaveBeenCalledTimes(1);
+    expect(clients[2].end).toHaveBeenCalledTimes(1);
+    expect(clients[0].end).not.toHaveBeenCalled();
+
+    // After full idle timeout, the entire session is reaped automatically.
+    await vi.waitFor(() => expect(manager.list()).toHaveLength(0), { timeout: 1000 });
+    expect(clients[0].end).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('idle'));
+  });
+
+  it('skips elastic scale-out when keyboard-interactive (2FA) was used', async () => {
+    const clients: FakeClient[] = [];
+    let forwardClient:
+      | {
+          forwardOut: (
+            si: string,
+            sp: number,
+            di: string,
+            dp: number,
+            cb: (err: undefined, ch: EventEmitter) => void
+          ) => void;
+        }
+      | undefined;
+
+    const createConnection = vi.fn(async () => {
+      const client = new FakeClient();
+      client.forwardOut.mockImplementation(
+        (_si: string, _sp: number, _di: string, _dp: number, cb: (err: undefined, ch: EventEmitter) => void) =>
+          cb(undefined, new EventEmitter())
+      );
+      clients.push(client);
+      return {
+        client: client as never,
+        handle: { config: {}, dispose: vi.fn() },
+        usedKeyboardInteractive: true
+      };
+    });
+
+    const manager = new ProxySessionManager({
+      poolSize: 4,
+      scaleUpThreshold: 1,
+      createConnection,
+      createProxy: (client) => {
+        forwardClient = client as never;
+        return { start: async () => 42001, stop: async () => undefined };
+      }
+    });
+
+    await manager.getOrCreate(server('s-2fa'));
+    forwardClient!.forwardOut('127.0.0.1', 1, 'a.internal', 80, vi.fn());
+    forwardClient!.forwardOut('127.0.0.1', 2, 'b.internal', 80, vi.fn());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(createConnection).toHaveBeenCalledTimes(1);
+    await manager.dispose();
   });
 });

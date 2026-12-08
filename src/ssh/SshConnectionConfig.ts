@@ -252,6 +252,7 @@ async function buildSshConnectionHandleChain(
         attachKeyboardInteractive(jumpClient, options.keyboardInteractivePrompt, reject);
         jumpClient.connect(upstream.config);
       });
+      jumpClient.setNoDelay?.(true);
       return {
         client: jumpClient,
         dispose: () => {
@@ -344,6 +345,7 @@ export async function buildSshConnectConfig(
     host: server.host,
     port: server.port,
     username: server.username,
+    ident: 'OpenSSH_9.6',
     keepaliveInterval: server.keepAliveInterval * 1000,
     // 2FA-style prompts arrive as keyboard-interactive requests. Opting in is harmless
     // for servers that never send one, and every connect path attaches

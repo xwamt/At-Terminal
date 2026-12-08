@@ -1,8 +1,10 @@
+import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { Client as SshClient } from 'ssh2';
 import { AgentSshClientPool } from './agent/AgentSshClientPool';
 import { RemoteCommandExecutor } from './agent/RemoteCommandExecutor';
 import { BrowserLauncher } from './browser/BrowserLauncher';
+import { buildPacScript, type ProxyRoutingMode } from './browser/gfwPacRules';
 import { ConfigManager } from './config/ConfigManager';
 import type { ServerConfig } from './config/schema';
 import type { CommandContext } from './commands/commandContext';
@@ -23,6 +25,7 @@ import {
 import { getSsh2 } from './ssh/ssh2Loader';
 import { createVscodeKeyboardInteractivePrompt } from './ssh/VscodeKeyboardInteractivePrompt';
 import { PortForwardManager } from './ssh/PortForwardManager';
+import { DynamicSocksProxy } from './ssh/DynamicSocksProxy';
 import { ProxySessionManager } from './ssh/ProxySessionManager';
 import { TerminalContextRegistry } from './terminal/TerminalContext';
 import { createHostKeyVerifier, serverConnectionStates } from './extension/serverHelpers';
@@ -65,11 +68,26 @@ export function activate(context: vscode.ExtensionContext): void {
     refreshProxyStatusBar(proxyStatus, proxySessionManager.list());
   };
   const proxySessionManager = new ProxySessionManager({
-    createConnection: (server) => createSshClientConnection(server, configManager, hostKeyVerifier),
+    createConnection: (server, connCtx) =>
+      createSshClientConnection(server, configManager, hostKeyVerifier, connCtx),
+    createProxy: (client) =>
+      new DynamicSocksProxy(client, {
+        getPacScript: (port) => {
+          const mode = vscode.workspace
+            .getConfiguration('sshManager')
+            .get<ProxyRoutingMode>('proxyRoutingMode', 'pac');
+          return buildPacScript(port, mode === 'global' ? 'global' : 'pac');
+        }
+      }),
+    poolSize: 4,
+    idleSessionTimeoutMs: () =>
+      Math.max(0, vscode.workspace.getConfiguration('sshManager').get<number>('proxyIdleMinutes', 5)) * 60_000,
     onChange: () => refreshProxyStatus(),
     notify: (message) => void vscode.window.showWarningMessage(message)
   });
-  const browserLauncher = new BrowserLauncher();
+  const browserLauncher = new BrowserLauncher({
+    profileRoot: join(context.globalStorageUri.fsPath, 'proxy-browser-profiles')
+  });
 
   const sftpManager = new SftpManager({
     // The SFTP view is driven by the user, so a denied write may retry under sudo.
@@ -244,9 +262,17 @@ export function deactivate(): void {
 async function createSshClientConnection(
   server: ServerConfig,
   configManager: ConfigManager,
-  hostKeyVerifier: HostKeyVerifier
-): Promise<{ client: SshClient; handle: SshConnectionHandle }> {
-  const prompt = createVscodeKeyboardInteractivePrompt();
+  hostKeyVerifier: HostKeyVerifier,
+  connectionContext?: { background?: boolean }
+): Promise<{ client: SshClient; handle: SshConnectionHandle; usedKeyboardInteractive: boolean }> {
+  let usedKeyboardInteractive = false;
+  const rawPrompt = connectionContext?.background ? undefined : createVscodeKeyboardInteractivePrompt();
+  const prompt = rawPrompt
+    ? async (...args: Parameters<typeof rawPrompt>) => {
+        usedKeyboardInteractive = true;
+        return rawPrompt(...args);
+      }
+    : undefined;
   const handle = await buildSshConnectionHandle(server, configManager, hostKeyVerifier, {
     keyboardInteractivePrompt: prompt
   });
@@ -260,12 +286,13 @@ async function createSshClientConnection(
       attachKeyboardInteractive(client, prompt, reject);
       client.connect(handle.config);
     });
+    client.setNoDelay?.(true);
   } catch (error) {
     client.end();
     handle.dispose();
     throw error;
   }
-  return { client, handle };
+  return { client, handle, usedKeyboardInteractive };
 }
 
 // Public helpers re-exported for existing tests and downstream callers.

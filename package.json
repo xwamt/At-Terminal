@@ -452,6 +452,21 @@
           "type": "string",
           "default": "",
           "description": "%atTerminal.config.proxyBrowserPath.description%"
+        },
+        "sshManager.proxyRoutingMode": {
+          "type": "string",
+          "enum": [
+            "pac",
+            "global"
+          ],
+          "default": "pac",
+          "description": "%atTerminal.config.proxyRoutingMode.description%"
+        },
+        "sshManager.proxyIdleMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "description": "%atTerminal.config.proxyIdleMinutes.description%"
         }
       }
     },

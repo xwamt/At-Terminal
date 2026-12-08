@@ -100,6 +100,7 @@ export function registerServerCommands(ctx: CommandContext): vscode.Disposable[]
         disposeJumpHostConnections(server.id);
         void ctx.portForwardManager.stopServer(server.id);
         void ctx.proxySessionManager.stopServer(server.id);
+        void ctx.browserLauncher.clearServerProfile(server.id);
         await deleteServerAndTrust.remove(server, { configManager, hostKeyStore });
         treeProvider.refresh();
       }

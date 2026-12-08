@@ -144,6 +144,7 @@ describe('buildSshConnectConfig', () => {
       port: 22,
       username: 'deploy',
       password: 'secret',
+      ident: 'OpenSSH_9.6',
       keepaliveInterval: 30_000,
       hostHash: 'sha256'
     });

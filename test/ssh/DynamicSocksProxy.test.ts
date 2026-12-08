@@ -223,4 +223,37 @@ describe('DynamicSocksProxy', () => {
     expect(proxy.localPort()).toBeUndefined();
     expect(proxy.activeConnectionCount()).toBe(0);
   });
+
+  it('serves GET and HEAD /proxy.pac on the proxy port without calling forwardOut', async () => {
+    const { client, forwardOut } = echoClient();
+    const proxy = new DynamicSocksProxy(client, {
+      getPacScript: (port) => `function FindProxyForURL(){return "SOCKS5 127.0.0.1:${port}";}`
+    });
+    proxies.push(proxy);
+    const port = await proxy.start();
+
+    const getSocket = await connectTo(port);
+    sockets.push(getSocket);
+    getSocket.write('GET /proxy.pac?t=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+    const chunks: Buffer[] = [];
+    await new Promise<void>((resolve) => {
+      getSocket.on('data', (chunk) => chunks.push(chunk));
+      getSocket.once('end', resolve);
+    });
+    const text = Buffer.concat(chunks).toString('utf8');
+    expect(text).toContain('HTTP/1.1 200 OK');
+    expect(text).toContain('application/x-ns-proxy-autoconfig');
+    expect(text).toContain(`SOCKS5 127.0.0.1:${port}`);
+    expect(forwardOut).not.toHaveBeenCalled();
+
+    const otherSocket = await connectTo(port);
+    sockets.push(otherSocket);
+    otherSocket.write('GET /other HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+    const errChunks: Buffer[] = [];
+    await new Promise<void>((resolve) => {
+      otherSocket.on('data', (chunk) => errChunks.push(chunk));
+      otherSocket.once('end', resolve);
+    });
+    expect(Buffer.concat(errChunks).toString('utf8')).toContain('405 Method Not Allowed');
+  });
 });

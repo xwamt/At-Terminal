@@ -42,7 +42,7 @@ describe('proxyBrowserCommands', () => {
     expect(statusBar.command).toBe('sshManager.manageWebProxies');
   });
 
-  it('starts a proxy session and launches the isolated browser for a chosen URL', async () => {
+  it('starts a proxy session and launches a full proxied browser window without requiring a URL', async () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const registerSpy = vi
       .spyOn(vscode.commands, 'registerCommand')
@@ -73,9 +73,6 @@ describe('proxyBrowserCommands', () => {
     } as unknown as CommandContext;
 
     registerProxyBrowserCommands(ctx);
-    (
-      vscode.window as unknown as { __setInputBoxResults(values: Array<string | undefined>): void }
-    ).__setInputBoxResults(['grafana.internal:3000']);
 
     const openCmd = handlers.get('sshManager.openBrowserViaProxy');
     expect(openCmd).toBeDefined();
@@ -84,6 +81,15 @@ describe('proxyBrowserCommands', () => {
     expect(resolveExecutable).toHaveBeenCalledTimes(1);
     expect(getOrCreate).toHaveBeenCalledTimes(1);
     expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: undefined,
+        proxyPort: 45123,
+        executablePath: '/usr/bin/chrome'
+      })
+    );
+
+    await openCmd!({ server: makeServer() }, 'grafana.internal:3000');
+    expect(launch).toHaveBeenLastCalledWith(
       expect.objectContaining({
         url: 'http://grafana.internal:3000/',
         proxyPort: 45123,
@@ -115,9 +121,6 @@ describe('proxyBrowserCommands', () => {
     } as unknown as CommandContext;
 
     registerProxyBrowserCommands(ctx);
-    (
-      vscode.window as unknown as { __setInputBoxResults(values: Array<string | undefined>): void }
-    ).__setInputBoxResults(['https://grafana.internal/']);
 
     await handlers.get('sshManager.openBrowserViaProxy')!({ server: makeServer() });
 
@@ -158,9 +161,6 @@ describe('proxyBrowserCommands', () => {
     } as unknown as CommandContext;
 
     registerProxyBrowserCommands(ctx);
-    (
-      vscode.window as unknown as { __setInputBoxResults(values: Array<string | undefined>): void }
-    ).__setInputBoxResults(['https://grafana.internal/']);
 
     await handlers.get('sshManager.openBrowserViaProxy')!({ server: makeServer() });
 
@@ -170,7 +170,7 @@ describe('proxyBrowserCommands', () => {
     errorSpy.mockRestore();
   });
 
-  it('manages active web proxies: empty state, copy address, and stop proxy', async () => {
+  it('manages active web proxies: empty state, open window, copy address, and stop proxy', async () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const registerSpy = vi
       .spyOn(vscode.commands, 'registerCommand')
@@ -190,11 +190,17 @@ describe('proxyBrowserCommands', () => {
     };
     const list = vi.fn(() => [] as typeof activeSession[]);
     const stop = vi.fn(async () => true);
+    const launch = vi.fn(async () => ({
+      executablePath: '/usr/bin/chrome',
+      profileDir: '/tmp/profile',
+      pid: 123,
+      dispose: async () => undefined
+    }));
 
     const ctx = {
       configManager: { listServers: async () => [makeServer()] },
       proxySessionManager: { getOrCreate: vi.fn(), list, stop },
-      browserLauncher: { resolveExecutable: vi.fn(), launch: vi.fn() }
+      browserLauncher: { resolveExecutable: vi.fn(async () => '/usr/bin/chrome'), launch }
     } as unknown as CommandContext;
 
     registerProxyBrowserCommands(ctx);
@@ -204,8 +210,21 @@ describe('proxyBrowserCommands', () => {
     await manageCmd();
     expect(infoSpy).toHaveBeenCalledWith('No active SSH web proxies.');
 
-    // 2. Copy proxy address
+    // 2. Open another browser window
     list.mockReturnValue([activeSession]);
+    (vscode.window as unknown as { __setQuickPickResults(values: unknown[]): void }).__setQuickPickResults([
+      { label: 'socks5://127.0.0.1:45123', session: activeSession },
+      'Open Browser Window'
+    ]);
+    await manageCmd();
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proxyPort: 45123,
+        executablePath: '/usr/bin/chrome'
+      })
+    );
+
+    // 3. Copy proxy address
     (vscode.window as unknown as { __setQuickPickResults(values: unknown[]): void }).__setQuickPickResults([
       { label: 'socks5://127.0.0.1:45123', session: activeSession },
       'Copy Proxy Address'
@@ -214,7 +233,7 @@ describe('proxyBrowserCommands', () => {
     expect(clipboardSpy).toHaveBeenCalledWith('socks5://127.0.0.1:45123');
     expect(stop).not.toHaveBeenCalled();
 
-    // 3. Stop proxy
+    // 4. Stop proxy
     (vscode.window as unknown as { __setQuickPickResults(values: unknown[]): void }).__setQuickPickResults([
       { label: 'socks5://127.0.0.1:45123', session: activeSession },
       'Stop Proxy'

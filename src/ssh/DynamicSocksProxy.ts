@@ -21,6 +21,8 @@ export interface DynamicSocksProxyOptions {
   localPort?: number;
   /** Bind address; loopback by default so the proxy is never exposed on the LAN. */
   localHost?: string;
+  /** Optional PAC script provider served at `GET /proxy.pac` on the same loopback port. */
+  getPacScript?: (localPort: number) => string;
 }
 
 /**
@@ -42,7 +44,15 @@ export class DynamicSocksProxy {
     if (this.server) {
       throw new Error('The dynamic proxy is already running.');
     }
-    const server = createServer((socket) => this.handleConnection(socket));
+    const server = createServer(
+      {
+        noDelay: true,
+        keepAlive: true,
+        keepAliveInitialDelay: 30_000,
+        highWaterMark: 256 * 1024
+      },
+      (socket) => this.handleConnection(socket)
+    );
     this.server = server;
     try {
       await new Promise<void>((resolve, reject) => {
@@ -91,6 +101,7 @@ export class DynamicSocksProxy {
 
   private handleConnection(socket: Socket): void {
     this.sockets.add(socket);
+    socket.setNoDelay(true);
     socket.once('close', () => this.sockets.delete(socket));
     socket.on('error', () => socket.destroy());
 
@@ -209,6 +220,32 @@ export class DynamicSocksProxy {
           const headerText = buffer.subarray(0, headerEnd).toString('utf8');
           const trailing = buffer.subarray(headerEnd + 4);
           buffer = Buffer.alloc(0);
+
+          const pacMethod = parsePacHttpMethod(headerText);
+          if (pacMethod && this.options.getPacScript) {
+            const port = this.localPort();
+            if (port === undefined) {
+              fail('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+              return;
+            }
+            const pacBody = this.options.getPacScript(port);
+            const bodyLength = Buffer.byteLength(pacBody, 'utf8');
+            const responseHead =
+              'HTTP/1.1 200 OK\r\n' +
+              'Content-Type: application/x-ns-proxy-autoconfig; charset=utf-8\r\n' +
+              'Cache-Control: no-store\r\n' +
+              `Content-Length: ${bodyLength}\r\n` +
+              'Connection: close\r\n\r\n';
+            cleanupHandshake();
+            this.sockets.delete(socket);
+            if (!socket.destroyed && socket.writable) {
+              socket.end(pacMethod === 'HEAD' ? responseHead : responseHead + pacBody, () => socket.destroy());
+            } else {
+              socket.destroy();
+            }
+            return;
+          }
+
           const target = parseHttpConnectTarget(headerText);
           if (!target) {
             fail('HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n');
@@ -304,6 +341,19 @@ function parseSocks5Request(buffer: Buffer): Socks5RequestParse {
     port,
     trailing: buffer.subarray(offset)
   };
+}
+
+function parsePacHttpMethod(headerText: string): 'GET' | 'HEAD' | undefined {
+  const firstLine = headerText.split('\r\n')[0]?.trim() ?? '';
+  const match = /^(GET|HEAD)\s+(\S+)\s+HTTP\/1\.[01]$/i.exec(firstLine);
+  if (!match) {
+    return undefined;
+  }
+  const path = match[2].split('?')[0];
+  if (path !== '/proxy.pac') {
+    return undefined;
+  }
+  return match[1].toUpperCase() === 'HEAD' ? 'HEAD' : 'GET';
 }
 
 function parseHttpConnectTarget(headerText: string): { host: string; port: number } | undefined {
