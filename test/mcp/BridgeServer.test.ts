@@ -129,9 +129,89 @@ describe('createBridgeRequestHandler', () => {
         pid: process.pid,
         updatedAt: expect.any(Number),
         connectedTargets: 2,
-        toolCount: AT_TERMINAL_TOOL_CATALOG.length
+        toolCount: AT_TERMINAL_TOOL_CATALOG.length,
+        targets: [
+          { id: 't1', name: 't1', kind: 'ssh', state: 'connected' },
+          { id: 't2', name: 't2', kind: 'ssh', state: 'connected' }
+        ]
       }
     });
+  });
+
+  it('includes connected terminals and authorized configured SSH servers in /health.targets', async () => {
+    const handler = createHandler({
+      service: {
+        getTerminalContext: async () => ({
+          connectedTerminals: [
+            {
+              terminalId: 'term-1',
+              serverId: 'srv-1',
+              label: 'Prod Web',
+              host: '10.0.1.5',
+              port: 22,
+              username: 'ops',
+              connected: true,
+              focused: true,
+              default: true
+            }
+          ],
+          knownTerminals: []
+        }),
+        listServers: async () => ({
+          servers: [
+            {
+              id: 'srv-1',
+              label: 'Prod Web',
+              host: '10.0.1.5',
+              port: 22,
+              username: 'ops',
+              authType: 'key',
+              connected: true,
+              agentCommandTrust: 'none',
+              agentCommandAutoApprove: false
+            },
+            {
+              id: 'srv-2',
+              label: 'Staging API',
+              host: '10.0.2.8',
+              port: 2222,
+              username: 'deploy',
+              authType: 'password',
+              connected: false,
+              agentCommandTrust: 'none',
+              agentCommandAutoApprove: false
+            }
+          ]
+        })
+      }
+    });
+
+    const response = await call(handler, {
+      path: '/health',
+      token: 'secret',
+      tokenHeader: AT_SERIES_TOKEN_HEADER
+    });
+    expect(response.status).toBe(200);
+    expect((response.body as { connectedTargets: number }).connectedTargets).toBe(1);
+    expect((response.body as { targets: unknown }).targets).toEqual([
+      {
+        id: 'term-1',
+        name: 'Prod Web',
+        kind: 'ssh',
+        state: 'connected',
+        endpoint: '10.0.1.5:22',
+        active: true,
+        meta: { serverId: 'srv-1', username: 'ops' }
+      },
+      {
+        id: 'srv-2',
+        name: 'Staging API',
+        kind: 'ssh',
+        state: 'configured',
+        endpoint: '10.0.2.8:2222',
+        meta: { username: 'deploy' }
+      }
+    ]);
   });
 
   it('lists tools with risk fields', async () => {

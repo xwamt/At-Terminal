@@ -10,6 +10,7 @@ import {
   createBridgeToken,
   FsBridgePublisher,
   timingSafeEqualToken,
+  type BridgeTargetSummary,
   type HostApp
 } from '@at-series/mcp-hub';
 import type { AgentToolService } from '../agent/AgentToolService';
@@ -238,11 +239,80 @@ export function createBridgeRequestHandler(dependencies: BridgeHandlerDependenci
   };
 }
 
+async function buildHealthTargets(service: AgentToolService): Promise<{
+  connectedCount: number;
+  targets: BridgeTargetSummary[];
+}> {
+  let connectedTerminals: Array<{
+    terminalId: string;
+    serverId?: string;
+    label?: string;
+    host?: string;
+    port?: number;
+    username?: string;
+    focused?: boolean;
+    default?: boolean;
+  }> = [];
+  try {
+    const context = await service.getTerminalContext();
+    connectedTerminals = Array.isArray(context?.connectedTerminals) ? context.connectedTerminals : [];
+  } catch {
+    connectedTerminals = [];
+  }
+
+  const connectedServerIds = new Set<string>();
+  const targets: BridgeTargetSummary[] = [];
+  for (const t of connectedTerminals) {
+    if (!t || typeof t.terminalId !== 'string' || t.terminalId.length === 0) {
+      continue;
+    }
+    if (typeof t.serverId === 'string' && t.serverId.length > 0) {
+      connectedServerIds.add(t.serverId);
+    }
+    const meta: Record<string, string> = {};
+    if (t.serverId) meta.serverId = t.serverId;
+    if (t.username) meta.username = t.username;
+    targets.push({
+      id: t.terminalId,
+      name: t.label || t.terminalId,
+      kind: 'ssh',
+      state: 'connected',
+      ...(t.host && typeof t.port === 'number' ? { endpoint: `${t.host}:${t.port}` } : {}),
+      ...(t.focused || t.default ? { active: true } : {}),
+      ...(Object.keys(meta).length > 0 ? { meta } : {})
+    });
+  }
+
+  // Also include authorized static SSH servers not currently connected.
+  if (typeof service.listServers === 'function') {
+    try {
+      const listed = await service.listServers();
+      for (const s of listed?.servers ?? []) {
+        if (!s || typeof s.id !== 'string' || connectedServerIds.has(s.id)) {
+          continue;
+        }
+        targets.push({
+          id: s.id,
+          name: s.label || s.id,
+          kind: 'ssh',
+          state: 'configured',
+          ...(s.host && typeof s.port === 'number' ? { endpoint: `${s.host}:${s.port}` } : {}),
+          ...(s.username ? { meta: { username: s.username } } : {})
+        });
+      }
+    } catch {
+      // Best-effort configured list; never break /health.
+    }
+  }
+
+  return { connectedCount: connectedTerminals.length, targets };
+}
+
 async function buildHealthResponse(
   dependencies: BridgeHandlerDependencies,
   pluginDisplayName: string
 ) {
-  const connectedTargets = await readConnectedTargets(dependencies.service);
+  const { connectedCount, targets } = await buildHealthTargets(dependencies.service);
 
   return {
     ok: true,
@@ -254,8 +324,9 @@ async function buildHealthResponse(
     hostApp: dependencies.hostApp,
     pid: process.pid,
     updatedAt: Date.now(),
-    connectedTargets,
-    toolCount: AT_TERMINAL_TOOL_CATALOG.length
+    connectedTargets: connectedCount,
+    toolCount: AT_TERMINAL_TOOL_CATALOG.length,
+    targets
   };
 }
 
