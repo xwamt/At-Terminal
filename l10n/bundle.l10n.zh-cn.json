@@ -223,5 +223,15 @@
   "Stop Forward": "停止转发",
   "Stopped local port forward 127.0.0.1:{localPort}.": "已停止本地端口转发 127.0.0.1:{localPort}。",
   "Only local files and folders can be uploaded.": "只能上传本地文件或文件夹。",
-  "{remotePath} is {size} and may be slow or unsafe to open in the editor (soft limit {limit}). Download it instead if it is an archive or binary.": "{remotePath} 大小为 {size}，在编辑器中打开可能很慢或不安全（软上限 {limit}）。如果是压缩包或二进制文件，请改为下载。"
+  "{remotePath} is {size} and may be slow or unsafe to open in the editor (soft limit {limit}). Download it instead if it is an archive or binary.": "{remotePath} 大小为 {size}，在编辑器中打开可能很慢或不安全（软上限 {limit}）。如果是压缩包或二进制文件，请改为下载。",
+  "$(globe) AT Proxy: {count}": "$(globe) AT 代理: {count}",
+  "Opening a proxied browser window is only supported in a local desktop VS Code window.": "仅支持在本地桌面版 VS Code 窗口中通过代理打开浏览器。",
+  "Starting SSH web proxy via {label}...": "正在通过 {label} 启动 SSH 代理浏览器...",
+  "Opened proxied browser via {label} (socks5://127.0.0.1:{localPort}).": "已通过 {label} 打开代理浏览器（socks5://127.0.0.1:{localPort}）。",
+  "No active SSH web proxies.": "当前没有活跃的 SSH 网页代理。",
+  "Manage active SSH web proxies": "管理活跃的 SSH 网页代理",
+  "Open Browser Window": "打开浏览器窗口",
+  "Copy Proxy Address": "复制代理地址",
+  "Stop Proxy": "停止代理",
+  "Stopped SSH web proxy 127.0.0.1:{localPort}.": "已停止 SSH 网页代理 127.0.0.1:{localPort}。"
 }

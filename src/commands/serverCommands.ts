@@ -67,6 +67,7 @@ export function registerServerCommands(ctx: CommandContext): vscode.Disposable[]
               ctx.getRemoteCommandExecutor().disposeServer(savedServer.id);
               disposeJumpHostConnections(savedServer.id);
               void ctx.portForwardManager.stopServer(savedServer.id);
+              void ctx.proxySessionManager.stopServer(savedServer.id);
               terminalContext.updateServer(savedServer);
               TerminalPanel.updateServer(savedServer);
             }
@@ -98,6 +99,8 @@ export function registerServerCommands(ctx: CommandContext): vscode.Disposable[]
         ctx.getRemoteCommandExecutor().disposeServer(server.id);
         disposeJumpHostConnections(server.id);
         void ctx.portForwardManager.stopServer(server.id);
+        void ctx.proxySessionManager.stopServer(server.id);
+        void ctx.browserLauncher.clearServerProfile(server.id);
         await deleteServerAndTrust.remove(server, { configManager, hostKeyStore });
         treeProvider.refresh();
       }

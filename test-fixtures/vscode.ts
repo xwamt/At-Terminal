@@ -230,7 +230,14 @@ export const workspace = {
   })
 };
 
+export enum UIKind {
+  Desktop = 1,
+  Web = 2
+}
+
 export const env = {
+  uiKind: UIKind.Desktop,
+  remoteName: undefined as string | undefined,
   clipboard: {
     writeText: async (_value: string) => undefined
   }

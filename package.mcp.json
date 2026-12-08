@@ -2,7 +2,7 @@
   "name": "at-terminal-mcp",
   "displayName": "%atTerminal.mcpDisplayName%",
   "description": "%atTerminal.description%",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "publisher": "local",
   "icon": "media/at-terminal-icon.png",
   "l10n": "./l10n",
@@ -111,6 +111,17 @@
       {
         "command": "sshManager.managePortForwards",
         "title": "%atTerminal.command.managePortForwards.title%",
+        "category": "AT Terminal"
+      },
+      {
+        "command": "sshManager.openBrowserViaProxy",
+        "title": "%atTerminal.command.openBrowserViaProxy.title%",
+        "icon": "$(globe)",
+        "category": "AT Terminal"
+      },
+      {
+        "command": "sshManager.manageWebProxies",
+        "title": "%atTerminal.command.manageWebProxies.title%",
         "category": "AT Terminal"
       },
       {
@@ -299,6 +310,11 @@
           "group": "management@6"
         },
         {
+          "command": "sshManager.openBrowserViaProxy",
+          "when": "view == sshManager.servers && viewItem == server",
+          "group": "management@7"
+        },
+        {
           "command": "sshManager.sftp.refresh",
           "when": "view == sshManager.sftpFiles && viewItem == sftpDirectory",
           "group": "navigation@1"
@@ -431,6 +447,26 @@
           "type": "string",
           "default": "",
           "description": "%atTerminal.config.sessionLogDirectory.description%"
+        },
+        "sshManager.proxyBrowserPath": {
+          "type": "string",
+          "default": "",
+          "description": "%atTerminal.config.proxyBrowserPath.description%"
+        },
+        "sshManager.proxyRoutingMode": {
+          "type": "string",
+          "enum": [
+            "pac",
+            "global"
+          ],
+          "default": "pac",
+          "description": "%atTerminal.config.proxyRoutingMode.description%"
+        },
+        "sshManager.proxyIdleMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "description": "%atTerminal.config.proxyIdleMinutes.description%"
         }
       }
     },
